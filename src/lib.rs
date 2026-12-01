@@ -40,12 +40,18 @@ pub mod persistence;
 pub mod pheromone;
 pub mod physics;
 pub mod renderer;
+pub mod stability;
 pub mod trophic;
 pub mod world;
 
 pub use cascade_sweep::{
     export_cascade_sweep_files, format_cascade_sweep_csv, run_trophic_cascade_sensitivity_sweep,
     CascadeRegimeMetrics, CascadeSensitivityReport, PerturbationRegime,
+};
+pub use stability::{
+    compute_trophic_jacobian, evaluate_biome_stability, export_stability_audit_files,
+    format_stability_audit_csv, format_stability_audit_table, run_trophic_stability_audit,
+    StabilityRegime, TrophicStabilityReport, TrophicStabilityRow,
 };
 
 pub const APP_NAME: &str = "TrophicHearth";

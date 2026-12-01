@@ -18,6 +18,9 @@ use crate::cascade_sweep::{export_cascade_sweep_files, CascadeSensitivityReport}
 use crate::events::StochasticEventKind;
 use crate::persistence::{PersistenceStore, SaveSlotSummary, TrophicSnapshotV1};
 use crate::renderer::{render_rainforest_viewport, CameraPreset, DioramaCamera};
+use crate::stability::{
+    export_stability_audit_files, run_trophic_stability_audit, TrophicStabilityReport,
+};
 use crate::trophic::{BiomeKind, TrophicEnergyLedger, TrophicFocus, TrophicStratum};
 use crate::world::RainforestWorld;
 use egui::{Color32, RichText, Sense};
@@ -36,6 +39,8 @@ pub enum TrophicPaletteAction {
     ToggleMute,
     RunCascadeSweepAllBiomes,
     RunCascadeSweepActiveBiome,
+    InspectStabilityAudit,
+    ExportStabilityAuditAllBiomes,
 }
 
 fn fuzzy_trophic_score(query: &str, candidate: &str) -> Option<i32> {
@@ -86,6 +91,8 @@ pub struct TrophicHearthApp {
     pub palette_focus_pending: bool,
     pub export_dir_input: String,
     pub last_cascade_report: Option<CascadeSensitivityReport>,
+    pub show_stability_modal: bool,
+    pub last_stability_report: Option<TrophicStabilityReport>,
     last_frame: Instant,
 }
 
@@ -122,6 +129,8 @@ impl TrophicHearthApp {
             palette_focus_pending: false,
             export_dir_input: "exports".to_string(),
             last_cascade_report: None,
+            show_stability_modal: false,
+            last_stability_report: None,
             last_frame: Instant::now(),
         }
     }
@@ -155,6 +164,8 @@ impl TrophicHearthApp {
             palette_focus_pending: false,
             export_dir_input: "exports".to_string(),
             last_cascade_report: None,
+            show_stability_modal: false,
+            last_stability_report: None,
             last_frame: Instant::now(),
         }
     }
@@ -199,6 +210,42 @@ impl TrophicHearthApp {
         }
     }
 
+    pub fn open_stability_audit(&mut self) {
+        if self.last_stability_report.is_none() {
+            self.last_stability_report = Some(run_trophic_stability_audit(None));
+        }
+        self.show_stability_modal = true;
+    }
+
+    pub fn export_stability_audit(&mut self, active_only: bool) {
+        let dir = if self.export_dir_input.trim().is_empty() {
+            "exports"
+        } else {
+            self.export_dir_input.trim()
+        };
+        let filter = if active_only {
+            Some(self.world.biome)
+        } else {
+            None
+        };
+        match export_stability_audit_files(dir, filter) {
+            Ok((jp, cp, rep)) => {
+                self.status_banner = format!(
+                    "Stability Audit ({} biome(s)): Intact reactivity {:+.4} vs Keystone {:+.4} s^-1 -> {} & {}",
+                    rep.biome_count,
+                    rep.mean_reactivity_intact_s,
+                    rep.mean_reactivity_keystone_s,
+                    jp.display(),
+                    cp.display()
+                );
+                self.last_stability_report = Some(rep);
+            }
+            Err(err) => {
+                self.status_banner = format!("Stability audit export error: {err}");
+            }
+        }
+    }
+
     pub fn palette_commands() -> Vec<(&'static str, &'static str, TrophicPaletteAction)> {
         let mut cmds = Vec::new();
         for b in BiomeKind::ALL {
@@ -219,6 +266,8 @@ impl TrophicHearthApp {
         cmds.push(("Audio: Mute / Unmute Bioacoustics (M)", "Audio", TrophicPaletteAction::ToggleMute));
         cmds.push(("Analyze: Cascade Sensitivity Sweep (All 9 Biomes -> JSON/CSV)", "Analysis", TrophicPaletteAction::RunCascadeSweepAllBiomes));
         cmds.push(("Analyze: Cascade Sensitivity Sweep (Active Biome -> JSON/CSV)", "Analysis", TrophicPaletteAction::RunCascadeSweepActiveBiome));
+        cmds.push(("Analyze: Inspect 6x6 Jacobian Stability & May-Neubert Reactivity", "Analysis", TrophicPaletteAction::InspectStabilityAudit));
+        cmds.push(("Export: Stability & Reactivity Audit (All 9 Biomes -> JSON/CSV)", "Analysis", TrophicPaletteAction::ExportStabilityAuditAllBiomes));
         cmds
     }
 
@@ -256,6 +305,8 @@ impl TrophicHearthApp {
             TrophicPaletteAction::ToggleMute => self.audio.muted = !self.audio.muted,
             TrophicPaletteAction::RunCascadeSweepAllBiomes => self.export_cascade_sweep(false),
             TrophicPaletteAction::RunCascadeSweepActiveBiome => self.export_cascade_sweep(true),
+            TrophicPaletteAction::InspectStabilityAudit => self.open_stability_audit(),
+            TrophicPaletteAction::ExportStabilityAuditAllBiomes => self.export_stability_audit(false),
         }
     }
 
@@ -308,6 +359,8 @@ impl TrophicHearthApp {
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             if self.show_command_palette {
                 self.show_command_palette = false;
+            } else if self.show_stability_modal {
+                self.show_stability_modal = false;
             } else if self.show_about_window {
                 self.show_about_window = false;
             } else if self.zen_hearth_mode {
@@ -1251,6 +1304,13 @@ impl TrophicHearthApp {
                             {
                                 self.export_cascade_sweep(false);
                             }
+                            if ui
+                                .small_button("Stability & Reactivity")
+                                .on_hover_text("Inspect 6x6 ODE Jacobian eigenvalues, May complexity, and Neubert-Caswell reactivity across all 9 biomes")
+                                .clicked()
+                            {
+                                self.open_stability_audit();
+                            }
                             if ui.small_button("Open SQLite DB (.sqlite3)").clicked() {
                                 if let Some(path) = rfd::FileDialog::new()
                                     .add_filter("SQLite Database", &["sqlite3", "sqlite", "db"])
@@ -1624,6 +1684,88 @@ impl TrophicHearthApp {
             if let Some(act) = exec_act {
                 self.show_command_palette = false;
                 self.execute_palette_action(act);
+            }
+        }
+
+        if self.show_stability_modal {
+            let mut open = self.show_stability_modal;
+            let mut export_all = false;
+            let mut export_active = false;
+            egui::Window::new("6x6 Jacobian Stability & Neubert–Caswell Reactivity Audit")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(true)
+                .default_width(780.0)
+                .max_height(520.0)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .show(ctx, |ui| {
+                    if let Some(ref rep) = self.last_stability_report {
+                        ui.label(
+                            RichText::new(format!(
+                                "Mean Reactivity: Intact {:+.4} s⁻¹ vs Keystone-Removed {:+.4} s⁻¹  |  Asymptotically Stable Regimes: {}/{}  |  Reactive: {}/{}",
+                                rep.mean_reactivity_intact_s,
+                                rep.mean_reactivity_keystone_s,
+                                rep.stable_regimes_count,
+                                rep.rows.len(),
+                                rep.reactive_regimes_count,
+                                rep.rows.len()
+                            ))
+                            .strong(),
+                        );
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.small_button("Export All 9 Biomes (JSON+CSV)").clicked() {
+                                export_all = true;
+                            }
+                            if ui.small_button("Export Active Biome (JSON+CSV)").clicked() {
+                                export_active = true;
+                            }
+                        });
+                        ui.separator();
+                        egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
+                            egui::Grid::new("stability_audit_grid")
+                                .striped(true)
+                                .spacing([10.0, 4.0])
+                                .show(ui, |ui| {
+                                    ui.strong("Biome");
+                                    ui.strong("Regime");
+                                    ui.strong("Re(λ_max)");
+                                    ui.strong("Return (s)");
+                                    ui.strong("Reactivity");
+                                    ui.strong("May σ√(SC)");
+                                    ui.strong("L4/L1");
+                                    ui.end_row();
+                                    for r in &rep.rows {
+                                        let active = r.biome_title == self.world.biome.title();
+                                        if active {
+                                            ui.label(RichText::new(&r.biome_short).strong().color(Color32::from_rgb(56, 189, 248)));
+                                        } else {
+                                            ui.label(&r.biome_short);
+                                        }
+                                        ui.small(&r.regime_label);
+                                        ui.monospace(format!("{:+.4}", r.dominant_real_eigenvalue_s));
+                                        ui.monospace(
+                                            r.return_time_s
+                                                .map(|v| format!("{v:.2}"))
+                                                .unwrap_or_else(|| "inf".to_string()),
+                                        );
+                                        ui.monospace(format!("{:+.4}", r.neubert_caswell_reactivity_s));
+                                        ui.monospace(format!("{:.4}", r.may_complexity_index));
+                                        ui.monospace(format!("{:.4}", r.apex_to_producer_biomass_ratio));
+                                        ui.end_row();
+                                    }
+                                });
+                        });
+                    } else {
+                        ui.weak("Computing stability audit...");
+                    }
+                });
+            if !open {
+                self.show_stability_modal = false;
+            }
+            if export_all {
+                self.export_stability_audit(false);
+            } else if export_active {
+                self.export_stability_audit(true);
             }
         }
     }

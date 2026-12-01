@@ -26,6 +26,10 @@ cargo run --release -- export-wav --seconds 18 --output soundscape.wav
 # Run trophic cascade resilience & keystone perturbation sensitivity sweep (JSON + CSV)
 cargo run --release -- cascade-sweep --seconds 12 --out-dir exports
 
+# Run 6x6 ODE Jacobian stability, May complexity & Neubert-Caswell reactivity audit
+cargo run --release -- stability-audit --format table
+cargo run --release -- stability-audit --format files --out exports
+
 # Render an offscreen 1600x1000 PNG screenshot (1=Tidepool, 2=Coral Reef, 3=Vent)
 cargo run --release -- --headless-screenshot validation/headless_screenshot.png --screenshot-view 1
 
@@ -76,6 +80,7 @@ All single-key shortcuts are guarded by `!ctx.wants_keyboard_input()`, so typing
 | `simulate` | `--hours 24 --dt 0.05` | Run headless ecological simulation to `TrophicSnapshotV1` JSON (`--output`) |
 | `export-wav` | `--seconds 18` | Synthesize `44.1 kHz` stereo 16-bit PCM WAV bioacoustic soundscape (`--output`) |
 | `cascade-sweep` | `--seconds 12 --dt 0.05` | Run baseline vs. keystone/apex/herbivore perturbation sensitivity sweep (`trophic_cascade_sweep.json`/`.csv`) |
+| `stability-audit` | `--format table` | Compute `6x6` ODE Jacobian eigenvalues (Hessenberg-QR), May complexity, return time, and Neubert–Caswell reactivity across biomes (`table`/`json`/`csv`/`files`) |
 
 ---
 
@@ -87,7 +92,7 @@ All single-key shortcuts are guarded by `!ctx.wants_keyboard_input()`, so typing
 
 | Module / Asset | Responsibility |
 | :--- | :--- |
-| `src/trophic.rs` | 9 `BiomeKind` definitions, diurnal atmosphere/PAR/PSU telemetry, coupled Rosenzweig-MacArthur ODEs, Lindeman efficiencies |
+| `src/trophic.rs`, `src/stability.rs` | 9 `BiomeKind` definitions, diurnal atmosphere/PAR/PSU telemetry, coupled Rosenzweig-MacArthur ODEs, `6x6` Jacobian Hessenberg-QR spectrum & Neubert–Caswell reactivity analyzer |
 | `src/world.rs` | Biome constructors, ethological state machines, stochastic events, spatial nutrient/pheromone coupling |
 | `src/renderer.rs` | Smooth `DioramaCamera` preset interpolation, PAR-gated caustics/depth shading, producer-anchored flux arcs, `hitboxes` |
 | `src/app.rs` | `eframe`/`egui` workbench, focus-guarded hotkeys, `F1` Controls & Biome modal, `L1`–`L4` Keystone Sparkline, `rfd` dialogs |
@@ -121,7 +126,7 @@ Baseline validation artifacts stored in `validation/trophic_hearth_validation_su
 | `validation/headless_screenshot_2.png` | View `2` (`IndoPacificCoralReef`), `1600x1000` RGBA PNG, `312,673` bytes |
 | `validation/headless_screenshot_3.png` | View `3` (`DeepSeaHydrothermalVent`), `1600x1000` RGBA PNG, `245,512` bytes |
 | Baseline Summary JSON (`validation/trophic_hearth_validation_summary.json`) | `14` unit/integration tests (`14 passed; 0 failed`) in baseline snapshot |
-| Post-Upgrade `cargo test --all-targets` (`src/main.rs` + `tests/simulation_tests.rs`) | `29` passed (`3` CLI unit + `26` integration), `0` failed, `0` ignored (`0` compiler warnings) |
+| Post-Upgrade `cargo test --release` (`src/lib.rs` + `src/main.rs` + `tests/simulation_tests.rs`) | `34` passed (`3` lib + `4` CLI unit + `27` integration), `0` failed, `0` ignored (`0` compiler warnings) |
 
 ---
 

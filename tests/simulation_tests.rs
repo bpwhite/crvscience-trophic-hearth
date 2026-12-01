@@ -1140,3 +1140,24 @@ fn cascade_sweep_is_deterministic_across_repeated_runs() {
         assert!((ra.recovery_resilience_score - rb.recovery_resilience_score).abs() < 1e-6);
     }
 }
+
+#[test]
+fn palette_stability_audit_modal_and_export_work_cleanly() {
+    let out_dir = std::env::temp_dir().join(format!(
+        "trophic_app_stability_test_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&out_dir);
+    let world = RainforestWorld::new_for_biome(BiomeKind::RockyIntertidalTidepool, 2026);
+    let mut app = TrophicHearthApp::new_headless(world, false);
+    app.export_dir_input = out_dir.display().to_string();
+
+    app.execute_palette_action(TrophicPaletteAction::InspectStabilityAudit);
+    assert!(app.show_stability_modal);
+    assert!(app.last_stability_report.is_some());
+
+    app.execute_palette_action(TrophicPaletteAction::ExportStabilityAuditAllBiomes);
+    assert!(out_dir.join("trophic_stability_audit.json").exists());
+    assert!(out_dir.join("trophic_stability_audit.csv").exists());
+    let _ = std::fs::remove_dir_all(&out_dir);
+}

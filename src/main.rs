@@ -23,6 +23,10 @@ use trophic_hearth::audio::export_ambient_soundscape_wav;
 use trophic_hearth::cascade_sweep::export_cascade_sweep_files;
 use trophic_hearth::icon::app_egui_icon;
 use trophic_hearth::persistence::TrophicSnapshotV1;
+use trophic_hearth::stability::{
+    export_stability_audit_files, format_stability_audit_csv, format_stability_audit_table,
+    run_trophic_stability_audit,
+};
 use trophic_hearth::trophic::{BiomeKind, TrophicFocus, TrophicStratum};
 use trophic_hearth::world::RainforestWorld;
 
@@ -171,6 +175,21 @@ enum Commands {
         #[arg(long, default_value = "exports")]
         out_dir: PathBuf,
     },
+
+    /// Compute 6x6 ODE Jacobian eigenvalues, May complexity & Neubert-Caswell reactivity audit
+    StabilityAudit {
+        /// Biome to audit (omit for all 9 biomes)
+        #[arg(long, value_enum)]
+        biome: Option<CliBiome>,
+
+        /// Output format (table, json, csv, or files)
+        #[arg(long, default_value = "table")]
+        format: String,
+
+        /// Output file path (for json/csv) or directory (for --format files)
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
 }
 
 #[cfg(windows)]
@@ -306,6 +325,53 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
             println!("  Wrote JSON -> {} and CSV -> {}", jp.display(), cp.display());
         }
+
+        Some(Commands::StabilityAudit { biome, format, out }) => {
+            let filter = biome.map(BiomeKind::from);
+            match format.trim().to_ascii_lowercase().as_str() {
+                "files" => {
+                    let dir = out.unwrap_or_else(|| PathBuf::from("exports"));
+                    let (jp, cp, rep) = export_stability_audit_files(&dir, filter)?;
+                    println!(
+                        "Completed Jacobian stability & reactivity audit ({} biome(s), {} regimes) -> {} & {}",
+                        rep.biome_count,
+                        rep.rows.len(),
+                        jp.display(),
+                        cp.display()
+                    );
+                }
+                "json" => {
+                    let rep = run_trophic_stability_audit(filter);
+                    let txt = serde_json::to_string_pretty(&rep)?;
+                    if let Some(p) = out {
+                        std::fs::write(&p, &txt)?;
+                        println!("Wrote Jacobian stability audit JSON -> {}", p.display());
+                    } else {
+                        println!("{txt}");
+                    }
+                }
+                "csv" => {
+                    let rep = run_trophic_stability_audit(filter);
+                    let txt = format_stability_audit_csv(&rep);
+                    if let Some(p) = out {
+                        std::fs::write(&p, &txt)?;
+                        println!("Wrote Jacobian stability audit CSV -> {}", p.display());
+                    } else {
+                        print!("{txt}");
+                    }
+                }
+                _ => {
+                    let rep = run_trophic_stability_audit(filter);
+                    let txt = format_stability_audit_table(&rep);
+                    if let Some(p) = out {
+                        std::fs::write(&p, &txt)?;
+                        println!("Wrote Jacobian stability audit table -> {}", p.display());
+                    } else {
+                        print!("{txt}");
+                    }
+                }
+            }
+        }
     }
 
     Ok(())
@@ -381,6 +447,29 @@ mod tests {
                 assert_eq!(out_dir, PathBuf::from("exports"));
             }
             other => panic!("Expected CascadeSweep, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn cli_parses_stability_audit_subcommand() {
+        let parsed = Cli::try_parse_from([
+            "trophic-hearth",
+            "stability-audit",
+            "--biome",
+            "tidepool",
+            "--format",
+            "json",
+            "--out",
+            "exports/stability.json",
+        ])
+        .expect("clap parses stability-audit");
+        match parsed.command {
+            Some(Commands::StabilityAudit { biome, format, out }) => {
+                assert_eq!(biome, Some(CliBiome::Tidepool));
+                assert_eq!(format, "json");
+                assert_eq!(out, Some(PathBuf::from("exports/stability.json")));
+            }
+            other => panic!("Expected StabilityAudit, got {:?}", other),
         }
     }
 }

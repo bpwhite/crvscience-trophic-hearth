@@ -909,9 +909,9 @@ impl Default for TrophicEnergyLedger {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct TrophicWebParams {
+pub(crate) struct TrophicWebParams {
     base: [f32; 5],
-    gpp_star: f32,
+    pub(crate) gpp_star: f32,
     r1_growth_frac: f32,
     m1: f32,
     d1: f32,
@@ -944,16 +944,16 @@ struct TrophicWebParams {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct TrophicFluxSample {
-    gpp_eff: f32,
-    assim: [f32; 5],
-    resp: [f32; 5],
-    db: [f32; 5],
-    dd_kcal: f32,
+pub(crate) struct TrophicFluxSample {
+    pub(crate) gpp_eff: f32,
+    pub(crate) assim: [f32; 5],
+    pub(crate) resp: [f32; 5],
+    pub(crate) db: [f32; 5],
+    pub(crate) dd_kcal: f32,
 }
 
 impl TrophicWebParams {
-    fn for_biome(biome: BiomeKind) -> Self {
+    pub(crate) fn for_biome(biome: BiomeKind) -> Self {
         let base = TrophicEnergyLedger::baseline_for_biome(biome);
         let detritus_base_kcal =
             TrophicEnergyLedger::baseline_detritus_g(biome) * TrophicEnergyLedger::KCAL_PER_G_DETRITUS;
@@ -1082,7 +1082,7 @@ impl TrophicWebParams {
         }
     }
 
-    fn eval_fluxes(
+    pub(crate) fn eval_fluxes(
         &self,
         biome: BiomeKind,
         b: [f32; 5],
