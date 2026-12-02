@@ -32,6 +32,7 @@
 pub mod app;
 pub mod audio;
 pub mod cascade_sweep;
+pub mod enrichment;
 pub mod events;
 pub mod icon;
 pub mod models_3d;
@@ -48,10 +49,15 @@ pub use cascade_sweep::{
     export_cascade_sweep_files, format_cascade_sweep_csv, run_trophic_cascade_sensitivity_sweep,
     CascadeRegimeMetrics, CascadeSensitivityReport, PerturbationRegime,
 };
+pub use enrichment::{
+    export_enrichment_sweep_files, format_enrichment_sweep_csv, format_enrichment_sweep_table,
+    metabolic_q10_scales, run_enrichment_bifurcation_sweep, EnrichmentBiomeSummary,
+    EnrichmentSweepReport, EnrichmentSweepRow, DEFAULT_ENRICHMENT_FACTORS,
+};
 pub use stability::{
-    compute_trophic_jacobian, evaluate_biome_stability, export_stability_audit_files,
-    format_stability_audit_csv, format_stability_audit_table, run_trophic_stability_audit,
-    StabilityRegime, TrophicStabilityReport, TrophicStabilityRow,
+    compute_trophic_jacobian, compute_trophic_jacobian_at, evaluate_biome_stability,
+    export_stability_audit_files, format_stability_audit_csv, format_stability_audit_table,
+    run_trophic_stability_audit, StabilityRegime, TrophicStabilityReport, TrophicStabilityRow,
 };
 
 pub const APP_NAME: &str = "TrophicHearth";

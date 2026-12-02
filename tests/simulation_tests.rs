@@ -1161,3 +1161,30 @@ fn palette_stability_audit_modal_and_export_work_cleanly() {
     assert!(out_dir.join("trophic_stability_audit.csv").exists());
     let _ = std::fs::remove_dir_all(&out_dir);
 }
+
+#[test]
+fn palette_enrichment_sweep_modal_and_export_work_cleanly() {
+    let out_dir = std::env::temp_dir().join(format!(
+        "trophic_app_enrichment_test_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&out_dir);
+    let world = RainforestWorld::new_for_biome(BiomeKind::PacificKelpForest, 2026);
+    let mut app = TrophicHearthApp::new_headless(world, false);
+    app.export_dir_input = out_dir.display().to_string();
+    app.enrichment_delta_temp_c = 2.0;
+
+    app.execute_palette_action(TrophicPaletteAction::InspectEnrichmentSweep);
+    assert!(app.show_enrichment_modal);
+    let rep = app
+        .last_enrichment_report
+        .as_ref()
+        .expect("enrichment sweep report populated");
+    assert_eq!(rep.biome_count, 9);
+    assert!((rep.delta_temp_c - 2.0).abs() < 1e-4);
+
+    app.execute_palette_action(TrophicPaletteAction::ExportEnrichmentSweepAllBiomes);
+    assert!(out_dir.join("trophic_enrichment_sweep.json").exists());
+    assert!(out_dir.join("trophic_enrichment_sweep.csv").exists());
+    let _ = std::fs::remove_dir_all(&out_dir);
+}

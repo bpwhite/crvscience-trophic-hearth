@@ -78,11 +78,13 @@ pub struct TrophicStabilityReport {
 }
 
 /// Evaluates the 6-compartment ODE right-hand side `[dL0, dL1, dL2, dL3, dL4, dDetritus_kcal]`
-/// at state `y = [L0, L1, L2, L3, L4, Detritus_kcal]`.
-fn eval_ode_rhs(
+/// at state `y = [L0, L1, L2, L3, L4, Detritus_kcal]` under scaled GPP and metabolic drive.
+fn eval_ode_rhs_scaled(
     biome: BiomeKind,
     params: &TrophicWebParams,
     y: [f64; DIM],
+    gpp_scale: f32,
+    activity_drive: f32,
     keystone_removed: bool,
 ) -> [f64; DIM] {
     let b = [
@@ -93,7 +95,15 @@ fn eval_ode_rhs(
         y[4].max(0.0) as f32,
     ];
     let d_kcal = y[5].max(0.0) as f32;
-    let flux = params.eval_fluxes(biome, b, d_kcal, params.gpp_star, 1.0, keystone_removed, 0.05);
+    let flux = params.eval_fluxes(
+        biome,
+        b,
+        d_kcal,
+        params.gpp_star * gpp_scale.max(0.0),
+        activity_drive,
+        keystone_removed,
+        0.05,
+    );
     [
         f64::from(flux.db[0]),
         f64::from(flux.db[1]),
@@ -105,9 +115,35 @@ fn eval_ode_rhs(
 }
 
 /// Computes the 6x6 central finite-difference Jacobian `J[i][j] = d(f_i)/d(y_j)`
+/// around an arbitrary operating point `y0` with scaled GPP and metabolic drive.
+pub fn compute_trophic_jacobian_at(
+    biome: BiomeKind,
+    y0: [f64; DIM],
+    gpp_scale: f32,
+    activity_drive: f32,
+    keystone_removed: bool,
+) -> [[f64; DIM]; DIM] {
+    let params = TrophicWebParams::for_biome(biome);
+    let mut jac = [[0.0_f64; DIM]; DIM];
+    for j in 0..DIM {
+        let eps = (y0[j].abs() * 1.0e-4).max(1.0e-3);
+        let mut yp = y0;
+        let mut ym = y0;
+        yp[j] += eps;
+        ym[j] = (ym[j] - eps).max(0.0);
+        let denom = (yp[j] - ym[j]).max(1.0e-9);
+        let fp = eval_ode_rhs_scaled(biome, &params, yp, gpp_scale, activity_drive, keystone_removed);
+        let fm = eval_ode_rhs_scaled(biome, &params, ym, gpp_scale, activity_drive, keystone_removed);
+        for i in 0..DIM {
+            jac[i][j] = (fp[i] - fm[i]) / denom;
+        }
+    }
+    jac
+}
+
+/// Computes the 6x6 central finite-difference Jacobian `J[i][j] = d(f_i)/d(y_j)`
 /// around the biome's baseline biomass and detritus state.
 pub fn compute_trophic_jacobian(biome: BiomeKind, keystone_removed: bool) -> [[f64; DIM]; DIM] {
-    let params = TrophicWebParams::for_biome(biome);
     let base = TrophicEnergyLedger::baseline_for_biome(biome);
     let d0 = f64::from(TrophicEnergyLedger::baseline_detritus_g(biome))
         * f64::from(TrophicEnergyLedger::KCAL_PER_G_DETRITUS);
@@ -119,22 +155,7 @@ pub fn compute_trophic_jacobian(biome: BiomeKind, keystone_removed: bool) -> [[f
         f64::from(base[4]),
         d0,
     ];
-
-    let mut jac = [[0.0_f64; DIM]; DIM];
-    for j in 0..DIM {
-        let eps = (y0[j].abs() * 1.0e-4).max(1.0e-3);
-        let mut yp = y0;
-        let mut ym = y0;
-        yp[j] += eps;
-        ym[j] = (ym[j] - eps).max(0.0);
-        let denom = (yp[j] - ym[j]).max(1.0e-9);
-        let fp = eval_ode_rhs(biome, &params, yp, keystone_removed);
-        let fm = eval_ode_rhs(biome, &params, ym, keystone_removed);
-        for i in 0..DIM {
-            jac[i][j] = (fp[i] - fm[i]) / denom;
-        }
-    }
-    jac
+    compute_trophic_jacobian_at(biome, y0, 1.0, 1.0, keystone_removed)
 }
 
 /// Exact Jacobi symmetric eigensolver returning sorted descending eigenvalues of `sym`.

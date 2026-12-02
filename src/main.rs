@@ -21,6 +21,10 @@ use std::path::PathBuf;
 use trophic_hearth::app::{render_headless_screenshot, TrophicHearthApp};
 use trophic_hearth::audio::export_ambient_soundscape_wav;
 use trophic_hearth::cascade_sweep::export_cascade_sweep_files;
+use trophic_hearth::enrichment::{
+    export_enrichment_sweep_files, format_enrichment_sweep_csv, format_enrichment_sweep_table,
+    run_enrichment_bifurcation_sweep,
+};
 use trophic_hearth::icon::app_egui_icon;
 use trophic_hearth::persistence::TrophicSnapshotV1;
 use trophic_hearth::stability::{
@@ -181,6 +185,33 @@ enum Commands {
         /// Biome to audit (omit for all 9 biomes)
         #[arg(long, value_enum)]
         biome: Option<CliBiome>,
+
+        /// Output format (table, json, csv, or files)
+        #[arg(long, default_value = "table")]
+        format: String,
+
+        /// Output file path (for json/csv) or directory (for --format files)
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+
+    /// Run Paradox of Enrichment (0.6x..2.8x GPP) & Q10 thermal warming bifurcation sweep
+    EnrichmentSweep {
+        /// Biome to sweep (omit for all 9 biomes)
+        #[arg(long, value_enum)]
+        biome: Option<CliBiome>,
+
+        /// Temperature warming offset in degrees Celsius (Q10_prod=1.4 vs Q10_cons=2.0)
+        #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+        delta_temp_c: f32,
+
+        /// Simulated ODE duration in seconds
+        #[arg(long, default_value_t = 24.0)]
+        seconds: f32,
+
+        /// ODE integration step in seconds
+        #[arg(long, default_value_t = 0.05)]
+        dt: f32,
 
         /// Output format (table, json, csv, or files)
         #[arg(long, default_value = "table")]
@@ -372,6 +403,62 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+
+        Some(Commands::EnrichmentSweep {
+            biome,
+            delta_temp_c,
+            seconds,
+            dt,
+            format,
+            out,
+        }) => {
+            let filter = biome.map(BiomeKind::from);
+            match format.trim().to_ascii_lowercase().as_str() {
+                "files" => {
+                    let dir = out.unwrap_or_else(|| PathBuf::from("exports"));
+                    let (jp, cp, rep) =
+                        export_enrichment_sweep_files(&dir, filter, delta_temp_c, seconds, dt)?;
+                    println!(
+                        "Completed Paradox of Enrichment & Q10 sweep ({} biome(s), dT={:+.1}C, {} rows) -> {} & {}",
+                        rep.biome_count,
+                        rep.delta_temp_c,
+                        rep.rows.len(),
+                        jp.display(),
+                        cp.display()
+                    );
+                }
+                "json" => {
+                    let rep = run_enrichment_bifurcation_sweep(filter, delta_temp_c, seconds, dt);
+                    let txt = serde_json::to_string_pretty(&rep)?;
+                    if let Some(p) = out {
+                        std::fs::write(&p, &txt)?;
+                        println!("Wrote enrichment sweep JSON -> {}", p.display());
+                    } else {
+                        println!("{txt}");
+                    }
+                }
+                "csv" => {
+                    let rep = run_enrichment_bifurcation_sweep(filter, delta_temp_c, seconds, dt);
+                    let txt = format_enrichment_sweep_csv(&rep);
+                    if let Some(p) = out {
+                        std::fs::write(&p, &txt)?;
+                        println!("Wrote enrichment sweep CSV -> {}", p.display());
+                    } else {
+                        print!("{txt}");
+                    }
+                }
+                _ => {
+                    let rep = run_enrichment_bifurcation_sweep(filter, delta_temp_c, seconds, dt);
+                    let txt = format_enrichment_sweep_table(&rep);
+                    if let Some(p) = out {
+                        std::fs::write(&p, &txt)?;
+                        println!("Wrote enrichment sweep table -> {}", p.display());
+                    } else {
+                        print!("{txt}");
+                    }
+                }
+            }
+        }
     }
 
     Ok(())
@@ -470,6 +557,43 @@ mod tests {
                 assert_eq!(out, Some(PathBuf::from("exports/stability.json")));
             }
             other => panic!("Expected StabilityAudit, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn cli_parses_enrichment_sweep_subcommand() {
+        let parsed = Cli::try_parse_from([
+            "trophic-hearth",
+            "enrichment-sweep",
+            "--biome",
+            "kelp",
+            "--delta-temp-c",
+            "2.5",
+            "--seconds",
+            "20",
+            "--format",
+            "csv",
+            "--out",
+            "exports/enrichment.csv",
+        ])
+        .expect("clap parses enrichment-sweep");
+        match parsed.command {
+            Some(Commands::EnrichmentSweep {
+                biome,
+                delta_temp_c,
+                seconds,
+                dt,
+                format,
+                out,
+            }) => {
+                assert_eq!(biome, Some(CliBiome::Kelp));
+                assert!((delta_temp_c - 2.5).abs() < 1e-5);
+                assert!((seconds - 20.0).abs() < 1e-5);
+                assert!((dt - 0.05).abs() < 1e-5);
+                assert_eq!(format, "csv");
+                assert_eq!(out, Some(PathBuf::from("exports/enrichment.csv")));
+            }
+            other => panic!("Expected EnrichmentSweep, got {:?}", other),
         }
     }
 }

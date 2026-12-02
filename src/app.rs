@@ -15,6 +15,9 @@
 
 use crate::audio::{export_ambient_soundscape_wav, BioacousticEngine};
 use crate::cascade_sweep::{export_cascade_sweep_files, CascadeSensitivityReport};
+use crate::enrichment::{
+    export_enrichment_sweep_files, run_enrichment_bifurcation_sweep, EnrichmentSweepReport,
+};
 use crate::events::StochasticEventKind;
 use crate::persistence::{PersistenceStore, SaveSlotSummary, TrophicSnapshotV1};
 use crate::renderer::{render_rainforest_viewport, CameraPreset, DioramaCamera};
@@ -41,6 +44,8 @@ pub enum TrophicPaletteAction {
     RunCascadeSweepActiveBiome,
     InspectStabilityAudit,
     ExportStabilityAuditAllBiomes,
+    InspectEnrichmentSweep,
+    ExportEnrichmentSweepAllBiomes,
 }
 
 fn fuzzy_trophic_score(query: &str, candidate: &str) -> Option<i32> {
@@ -93,6 +98,9 @@ pub struct TrophicHearthApp {
     pub last_cascade_report: Option<CascadeSensitivityReport>,
     pub show_stability_modal: bool,
     pub last_stability_report: Option<TrophicStabilityReport>,
+    pub show_enrichment_modal: bool,
+    pub enrichment_delta_temp_c: f32,
+    pub last_enrichment_report: Option<EnrichmentSweepReport>,
     last_frame: Instant,
 }
 
@@ -131,6 +139,9 @@ impl TrophicHearthApp {
             last_cascade_report: None,
             show_stability_modal: false,
             last_stability_report: None,
+            show_enrichment_modal: false,
+            enrichment_delta_temp_c: 0.0,
+            last_enrichment_report: None,
             last_frame: Instant::now(),
         }
     }
@@ -166,6 +177,9 @@ impl TrophicHearthApp {
             last_cascade_report: None,
             show_stability_modal: false,
             last_stability_report: None,
+            show_enrichment_modal: false,
+            enrichment_delta_temp_c: 0.0,
+            last_enrichment_report: None,
             last_frame: Instant::now(),
         }
     }
@@ -246,6 +260,53 @@ impl TrophicHearthApp {
         }
     }
 
+    pub fn open_enrichment_sweep(&mut self) {
+        if self.last_enrichment_report.is_none() {
+            self.last_enrichment_report = Some(run_enrichment_bifurcation_sweep(
+                None,
+                self.enrichment_delta_temp_c,
+                20.0,
+                0.05,
+            ));
+        }
+        self.show_enrichment_modal = true;
+    }
+
+    pub fn export_enrichment_sweep(&mut self, active_only: bool) {
+        let dir = if self.export_dir_input.trim().is_empty() {
+            "exports"
+        } else {
+            self.export_dir_input.trim()
+        };
+        let filter = if active_only {
+            Some(self.world.biome)
+        } else {
+            None
+        };
+        match export_enrichment_sweep_files(
+            std::path::Path::new(dir),
+            filter,
+            self.enrichment_delta_temp_c,
+            20.0,
+            0.05,
+        ) {
+            Ok((jp, cp, rep)) => {
+                self.status_banner = format!(
+                    "Enrichment Sweep ({} biome(s), dT={:+.1}C): Peak L2 CV {:.2}% -> {} & {}",
+                    rep.biome_count,
+                    rep.delta_temp_c,
+                    rep.mean_l2_cv_max_enriched_pct,
+                    jp.display(),
+                    cp.display()
+                );
+                self.last_enrichment_report = Some(rep);
+            }
+            Err(err) => {
+                self.status_banner = format!("Enrichment sweep export error: {err}");
+            }
+        }
+    }
+
     pub fn palette_commands() -> Vec<(&'static str, &'static str, TrophicPaletteAction)> {
         let mut cmds = Vec::new();
         for b in BiomeKind::ALL {
@@ -268,6 +329,8 @@ impl TrophicHearthApp {
         cmds.push(("Analyze: Cascade Sensitivity Sweep (Active Biome -> JSON/CSV)", "Analysis", TrophicPaletteAction::RunCascadeSweepActiveBiome));
         cmds.push(("Analyze: Inspect 6x6 Jacobian Stability & May-Neubert Reactivity", "Analysis", TrophicPaletteAction::InspectStabilityAudit));
         cmds.push(("Export: Stability & Reactivity Audit (All 9 Biomes -> JSON/CSV)", "Analysis", TrophicPaletteAction::ExportStabilityAuditAllBiomes));
+        cmds.push(("Analyze: Paradox of Enrichment & Q10 Thermal Warming Sweep", "Analysis", TrophicPaletteAction::InspectEnrichmentSweep));
+        cmds.push(("Export: Enrichment & Warming Bifurcation Sweep (All 9 Biomes -> JSON/CSV)", "Analysis", TrophicPaletteAction::ExportEnrichmentSweepAllBiomes));
         cmds
     }
 
@@ -307,6 +370,8 @@ impl TrophicHearthApp {
             TrophicPaletteAction::RunCascadeSweepActiveBiome => self.export_cascade_sweep(true),
             TrophicPaletteAction::InspectStabilityAudit => self.open_stability_audit(),
             TrophicPaletteAction::ExportStabilityAuditAllBiomes => self.export_stability_audit(false),
+            TrophicPaletteAction::InspectEnrichmentSweep => self.open_enrichment_sweep(),
+            TrophicPaletteAction::ExportEnrichmentSweepAllBiomes => self.export_enrichment_sweep(false),
         }
     }
 
@@ -359,6 +424,8 @@ impl TrophicHearthApp {
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             if self.show_command_palette {
                 self.show_command_palette = false;
+            } else if self.show_enrichment_modal {
+                self.show_enrichment_modal = false;
             } else if self.show_stability_modal {
                 self.show_stability_modal = false;
             } else if self.show_about_window {
@@ -1311,6 +1378,13 @@ impl TrophicHearthApp {
                             {
                                 self.open_stability_audit();
                             }
+                            if ui
+                                .small_button("Enrichment & Q10 Sweep")
+                                .on_hover_text("Run Paradox of Enrichment (0.6x-2.8x GPP) & Q10 warming bifurcation sweep")
+                                .clicked()
+                            {
+                                self.open_enrichment_sweep();
+                            }
                             if ui.small_button("Open SQLite DB (.sqlite3)").clicked() {
                                 if let Some(path) = rfd::FileDialog::new()
                                     .add_filter("SQLite Database", &["sqlite3", "sqlite", "db"])
@@ -1443,6 +1517,7 @@ impl TrophicHearthApp {
                                     ("Shift + 0..4", "Focus single trophic stratum (L0 Decomposers .. L4 Apex Predators)"),
                                     ("[  /  ]", "Cycle previous / next biome across all 9 ecosystems"),
                                     ("K", "Toggle keystone guild removal (Paine 1966 / Estes-Palmisano trophic cascade)"),
+                                    ("Ctrl + K", "Open fuzzy Command Palette for biomes, strata, cameras, stability & enrichment sweeps"),
                                     ("F", "Toggle calm 3D food-web energy-flux arcs (L0 -> L1 -> L2 -> L3 -> L4)"),
                                     ("Space", "Pause / resume simulation"),
                                     ("Tab", "Toggle borderless Zen Hearth Mode"),
@@ -1766,6 +1841,109 @@ impl TrophicHearthApp {
                 self.export_stability_audit(false);
             } else if export_active {
                 self.export_stability_audit(true);
+            }
+        }
+
+        if self.show_enrichment_modal {
+            let mut open = self.show_enrichment_modal;
+            let mut rerun_sweep = false;
+            let mut export_all = false;
+            let mut export_active = false;
+            egui::Window::new("Paradox of Enrichment (0.6x–2.8x GPP) & Q10 Warming Sweep")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(true)
+                .default_width(820.0)
+                .max_height(540.0)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .show(ctx, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Thermal Offset ΔT (°C):");
+                        let sl = ui.add(
+                            egui::Slider::new(&mut self.enrichment_delta_temp_c, -2.0..=5.0)
+                                .step_by(0.5)
+                                .suffix(" °C"),
+                        );
+                        if sl.changed() {
+                            rerun_sweep = true;
+                        }
+                        if ui.small_button("Re-run 9-Biome Sweep").clicked() {
+                            rerun_sweep = true;
+                        }
+                        if ui.small_button("Export All 9 Biomes (JSON+CSV)").clicked() {
+                            export_all = true;
+                        }
+                        if ui.small_button("Export Active Biome (JSON+CSV)").clicked() {
+                            export_active = true;
+                        }
+                    });
+                    if let Some(ref rep) = self.last_enrichment_report {
+                        ui.label(
+                            RichText::new(format!(
+                                "ΔT = {:+.1}°C  |  Mean L2 CV @ 1.0x: {:.2}%  |  Mean Peak L2 CV (Enriched): {:.2}%  |  Rows: {}",
+                                rep.delta_temp_c,
+                                rep.mean_l2_cv_baseline_pct,
+                                rep.mean_l2_cv_max_enriched_pct,
+                                rep.rows.len()
+                            ))
+                            .strong(),
+                        );
+                        ui.separator();
+                        egui::ScrollArea::vertical().max_height(390.0).show(ui, |ui| {
+                            egui::Grid::new("enrichment_sweep_grid")
+                                .striped(true)
+                                .spacing([10.0, 4.0])
+                                .show(ui, |ui| {
+                                    ui.strong("Biome");
+                                    ui.strong("Enrich");
+                                    ui.strong("L1 kcal");
+                                    ui.strong("L2 kcal");
+                                    ui.strong("L4 kcal");
+                                    ui.strong("L2 CV %");
+                                    ui.strong("Re(λ_max)");
+                                    ui.strong("Regime");
+                                    ui.end_row();
+                                    for r in &rep.rows {
+                                        let active = r.biome_title == self.world.biome.title();
+                                        if active {
+                                            ui.label(
+                                                RichText::new(&r.biome_short)
+                                                    .strong()
+                                                    .color(Color32::from_rgb(56, 189, 248)),
+                                            );
+                                        } else {
+                                            ui.label(&r.biome_short);
+                                        }
+                                        ui.monospace(format!("{:.1}x", r.enrichment_factor));
+                                        ui.monospace(format!("{:.0}", r.final_l1_kcal));
+                                        ui.monospace(format!("{:.0}", r.final_l2_kcal));
+                                        ui.monospace(format!("{:.1}", r.final_l4_kcal));
+                                        ui.monospace(format!("{:.2}%", r.l2_oscillation_cv_pct));
+                                        ui.monospace(format!("{:+.4}", r.endpoint_dom_real_eig_s));
+                                        ui.small(&r.regime_class);
+                                        ui.end_row();
+                                    }
+                                });
+                        });
+                    } else {
+                        ui.weak("Computing enrichment bifurcation sweep...");
+                    }
+                });
+            if !open {
+                self.show_enrichment_modal = false;
+            }
+            if rerun_sweep {
+                self.last_enrichment_report = Some(run_enrichment_bifurcation_sweep(
+                    None,
+                    self.enrichment_delta_temp_c,
+                    20.0,
+                    0.05,
+                ));
+            }
+            if export_all {
+                self.export_enrichment_sweep(false);
+            } else if export_active {
+                self.export_enrichment_sweep(true);
             }
         }
     }
