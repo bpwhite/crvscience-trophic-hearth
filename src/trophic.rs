@@ -1241,6 +1241,172 @@ impl TrophicWebParams {
             dd_kcal,
         }
     }
+
+    /// Evaluates the full 6-compartment pairwise energy-flow matrix `T[from][to]` (`kcal/m^2/s`)
+    /// across `[L0, L1, L2, L3, L4, Detritus]`, together with external GPP inputs and respiration exports,
+    /// for Ulanowicz Ecological Network Analysis (ENA) and Finn Cycling Index (FCI).
+    pub(crate) fn eval_flow_network(
+        &self,
+        biome: BiomeKind,
+        b: [f32; 5],
+        d_kcal: f32,
+        gpp_rate_in: f32,
+        activity_drive: f32,
+        keystone_removed: bool,
+        h_step: f32,
+    ) -> TrophicFlowNetwork {
+        let act = activity_drive.clamp(0.04, 1.4);
+        let b0 = b[0].max(0.0);
+        let b1 = b[1].max(0.0);
+        let b2 = b[2].max(0.0);
+        let b3 = b[3].max(0.0);
+        let b4 = b[4].max(0.0);
+        let d = d_kcal.max(0.0);
+
+        let (
+            gpp_facil,
+            c12_mult,
+            c23_mult,
+            c24_mult,
+            c34_mult,
+            extra_m2,
+            extra_m3,
+            extra_m4,
+        ) = if !keystone_removed {
+            (1.0_f32, 1.0_f32, 1.0_f32, 1.0_f32, 1.0_f32, 0.0_f32, 0.0_f32, 0.0_f32)
+        } else {
+            match biome {
+                BiomeKind::RockyIntertidalTidepool => (0.94, 1.65, 0.68, 0.14, 0.14, 0.0, 0.055, 0.36),
+                BiomeKind::PacificKelpForest => (0.94, 1.72, 0.18, 0.65, 0.65, 0.0, 0.34, 0.06),
+                BiomeKind::ColdSeepBrinePool => (0.64, 0.72, 0.92, 0.92, 0.92, 0.10, 0.03, 0.03),
+                BiomeKind::PnwOldGrowthSalmonCreek => (0.72, 0.58, 0.95, 0.25, 0.25, 0.26, 0.05, 0.30),
+                BiomeKind::MidwaterPelagicRift => (0.96, 1.02, 1.38, 0.18, 0.18, 0.0, 0.0, 0.36),
+                BiomeKind::IndoPacificCoralReef
+                | BiomeKind::TemperateFreshwaterLake
+                | BiomeKind::DeepSeaHydrothermalVent
+                | BiomeKind::NeotropicalRainforest => (0.96, 1.52, 0.85, 0.18, 0.18, 0.0, 0.02, 0.36),
+            }
+        };
+
+        let shading_crowding = (1.55 - 0.55 * (b1 / self.base[1].max(1.0))).clamp(0.15, 1.55);
+        let gpp_eff = (gpp_rate_in * shading_crowding * gpp_facil).max(0.0);
+
+        let sat12 = b1 / (self.h_12 + b1 + 1e-6);
+        let sat23 = b2 / (self.h_23 + b2 + 1e-6);
+        let sat24 = b2 / (self.h_24 + b2 + 1e-6);
+        let sat34 = b3 / (self.h_34 + b3 + 1e-6);
+        let sat03 = b0 / (self.h_03 + b0 + 1e-6);
+        let satd0 = d / (self.h_d0 + d + 1e-6);
+
+        let mut f_12 = act * self.c_12 * c12_mult * b2 * sat12;
+        let mut f_23 = act * self.c_23 * c23_mult * b3 * sat23;
+        let mut f_24 = act * self.c_24 * c24_mult * b4 * sat24;
+        let mut f_34 = act * self.c_34 * c34_mult * b4 * sat34;
+        let mut f_03 = act * self.c_03 * b3 * sat03;
+        let mut f_d0 = act * self.c_d0 * b0 * satd0;
+
+        let mut r1_base = act * self.m1 * b1;
+        let mut mort1 = act * self.d1 * b1;
+        let mut r2_base = act * self.m2 * b2;
+        let mut mort2 = act * (self.d2 + extra_m2) * b2;
+        let mut r3_base = act * self.m3 * b3;
+        let mut mort3 = act * (self.d3 + extra_m3) * b3;
+        let mut r4_base = act * self.m4 * b4;
+        let mut mort4 = act * (self.d4 + extra_m4 + self.q4 * b4) * b4;
+        let mut r0_base = act * self.m0 * b0;
+        let mut mort0 = act * self.d0 * b0;
+
+        let dt_safe = h_step.max(1e-4);
+        let cap_pool = |avail: f32, out_total: f32| -> f32 {
+            let max_rate = (avail * 0.85) / dt_safe;
+            if out_total > max_rate && out_total > 1e-6 {
+                max_rate / out_total
+            } else {
+                1.0
+            }
+        };
+
+        let s0 = cap_pool(b0, r0_base + mort0 + f_03);
+        r0_base *= s0;
+        mort0 *= s0;
+        f_03 *= s0;
+
+        let s1 = cap_pool(b1 + gpp_eff * dt_safe, r1_base + mort1 + f_12);
+        r1_base *= s1;
+        mort1 *= s1;
+        f_12 *= s1;
+
+        let s2 = cap_pool(b2, r2_base + mort2 + f_23 + f_24);
+        r2_base *= s2;
+        mort2 *= s2;
+        f_23 *= s2;
+        f_24 *= s2;
+
+        let s3 = cap_pool(b3, r3_base + mort3 + f_34);
+        r3_base *= s3;
+        mort3 *= s3;
+        f_34 *= s3;
+
+        let s4 = cap_pool(b4, r4_base + mort4);
+        r4_base *= s4;
+        mort4 *= s4;
+
+        let a0_raw = self.alpha[0] * f_d0;
+        let sd = cap_pool(d, a0_raw);
+        f_d0 *= sd;
+
+        let a0 = self.alpha[0] * f_d0;
+        let a2 = self.alpha[2] * f_12;
+        let a3 = self.alpha[3] * (f_23 + f_03);
+        let a4 = self.alpha[4] * (f_24 + f_34);
+
+        let r0 = r0_base + self.r0_sda * a0;
+        let r1 = r1_base + self.r1_growth_frac * gpp_eff;
+        let r2 = r2_base + self.r2_sda * a2;
+        let r3 = r3_base + self.r3_sda * a3;
+        let r4 = r4_base + self.r4_sda * a4;
+
+        let egest_2 = (1.0 - self.alpha[2]) * f_12;
+        let egest_3 = (1.0 - self.alpha[3]) * (f_23 + f_03);
+        let egest_4 = (1.0 - self.alpha[4]) * (f_24 + f_34);
+
+        // Pairwise internal flow matrix T[from][to] over [L0, L1, L2, L3, L4, Detritus]
+        let mut flows = [[0.0_f64; 6]; 6];
+        flows[1][2] = f64::from(f_12);
+        flows[2][3] = f64::from(f_23);
+        flows[2][4] = f64::from(f_24);
+        flows[3][4] = f64::from(f_34);
+        flows[0][3] = f64::from(f_03);
+        flows[5][0] = f64::from(a0);
+        flows[0][5] = f64::from(mort0);
+        flows[1][5] = f64::from(mort1);
+        flows[2][5] = f64::from(mort2 + egest_2);
+        flows[3][5] = f64::from(mort3 + egest_3);
+        flows[4][5] = f64::from(mort4 + egest_4);
+
+        let inputs = [0.0, f64::from(gpp_eff), 0.0, 0.0, 0.0, 0.0];
+        let respiration = [
+            f64::from(r0),
+            f64::from(r1),
+            f64::from(r2),
+            f64::from(r3),
+            f64::from(r4),
+            0.0,
+        ];
+
+        TrophicFlowNetwork {
+            flows,
+            inputs,
+            respiration,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TrophicFlowNetwork {
+    pub flows: [[f64; 6]; 6],
+    pub inputs: [f64; 6],
+    pub respiration: [f64; 6],
 }
 
 impl TrophicEnergyLedger {

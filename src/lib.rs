@@ -32,6 +32,7 @@
 pub mod app;
 pub mod audio;
 pub mod cascade_sweep;
+pub mod ena;
 pub mod enrichment;
 pub mod events;
 pub mod icon;
@@ -48,6 +49,10 @@ pub mod world;
 pub use cascade_sweep::{
     export_cascade_sweep_files, format_cascade_sweep_csv, run_trophic_cascade_sensitivity_sweep,
     CascadeRegimeMetrics, CascadeSensitivityReport, PerturbationRegime,
+};
+pub use ena::{
+    evaluate_biome_ena, export_ena_audit_files, format_ena_audit_csv, format_ena_audit_table,
+    invert_leontief_matrix, run_ena_audit, EnaAuditReport, EnaBiomeRow,
 };
 pub use enrichment::{
     export_enrichment_sweep_files, format_enrichment_sweep_csv, format_enrichment_sweep_table,

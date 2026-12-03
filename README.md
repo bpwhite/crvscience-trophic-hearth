@@ -34,6 +34,10 @@ cargo run --release -- stability-audit --format files --out exports
 cargo run --release -- enrichment-sweep --delta-temp-c 2.0 --format table
 cargo run --release -- enrichment-sweep --delta-temp-c 2.0 --format files --out exports
 
+# Run Ulanowicz Ecological Network Analysis (Ascendency, Overhead, Robustness) & Finn Cycling Index (FCI)
+cargo run --release -- ena-audit --format table
+cargo run --release -- ena-audit --format files --out exports
+
 # Render an offscreen 1600x1000 PNG screenshot (1=Tidepool, 2=Coral Reef, 3=Vent)
 cargo run --release -- --headless-screenshot validation/headless_screenshot.png --screenshot-view 1
 
@@ -86,6 +90,7 @@ All single-key shortcuts are guarded by `!ctx.wants_keyboard_input()`, so typing
 | `cascade-sweep` | `--seconds 12 --dt 0.05` | Run baseline vs. keystone/apex/herbivore perturbation sensitivity sweep (`trophic_cascade_sweep.json`/`.csv`) |
 | `stability-audit` | `--format table` | Compute `6x6` ODE Jacobian eigenvalues (Hessenberg-QR), May complexity, return time, and Neubert–Caswell reactivity across biomes (`table`/`json`/`csv`/`files`) |
 | `enrichment-sweep` | `--delta-temp-c 0.0 --seconds 24` | Run Paradox of Enrichment (`0.6x–2.8x` GPP) & Q10 thermal warming (`Q10_prod=1.4` vs `Q10_cons=2.0`) bifurcation sweep (`table`/`json`/`csv`/`files`) |
+| `ena-audit` | `--format table` | Compute Ulanowicz Ecological Network Analysis (`TST`, `AMI`, Ascendency `A`, Overhead `Phi`, `A/C`, Robustness), Leontief Finn Cycling Index (`FCI`), & apex trophic position (`table`/`json`/`csv`/`files`) |
 
 ---
 
@@ -97,7 +102,7 @@ All single-key shortcuts are guarded by `!ctx.wants_keyboard_input()`, so typing
 
 | Module / Asset | Responsibility |
 | :--- | :--- |
-| `src/trophic.rs`, `src/stability.rs`, `src/enrichment.rs` | 9 `BiomeKind` definitions, diurnal atmosphere/PAR/PSU telemetry, coupled Rosenzweig-MacArthur ODEs, `6x6` Jacobian Hessenberg-QR spectrum, Neubert–Caswell reactivity, and Paradox of Enrichment + Q10 bifurcation analyzer |
+| `src/trophic.rs`, `src/stability.rs`, `src/enrichment.rs`, `src/ena.rs` | 9 `BiomeKind` definitions, diurnal atmosphere/PAR/PSU telemetry, coupled Rosenzweig-MacArthur ODEs, `6x6` Jacobian Hessenberg-QR spectrum, Neubert–Caswell reactivity, Paradox of Enrichment + Q10 bifurcation, and Ulanowicz ENA / Finn Cycling Index analyzer |
 | `src/world.rs` | Biome constructors, ethological state machines, stochastic events, spatial nutrient/pheromone coupling |
 | `src/renderer.rs` | Smooth `DioramaCamera` preset interpolation, PAR-gated caustics/depth shading, producer-anchored flux arcs, `hitboxes` |
 | `src/app.rs` | `eframe`/`egui` workbench, focus-guarded hotkeys, `F1` Controls & Biome modal, `L1`–`L4` Keystone Sparkline, `rfd` dialogs |
@@ -131,7 +136,7 @@ Baseline validation artifacts stored in `validation/trophic_hearth_validation_su
 | `validation/headless_screenshot_2.png` | View `2` (`IndoPacificCoralReef`), `1600x1000` RGBA PNG, `312,673` bytes |
 | `validation/headless_screenshot_3.png` | View `3` (`DeepSeaHydrothermalVent`), `1600x1000` RGBA PNG, `245,512` bytes |
 | Baseline Summary JSON (`validation/trophic_hearth_validation_summary.json`) | `14` unit/integration tests (`14 passed; 0 failed`) in baseline snapshot |
-| Post-Upgrade `cargo test --release` (`src/lib.rs` + `src/main.rs` + `tests/simulation_tests.rs`) | `39` passed (`6` lib + `5` CLI unit + `28` integration), `0` failed, `0` ignored (`0` compiler warnings) |
+| Post-Upgrade `cargo test --release` (`src/lib.rs` + `src/main.rs` + `tests/simulation_tests.rs`) | `42` passed (`8` lib + `6` CLI unit + `28` integration), `0` failed, `0` ignored (`0` compiler warnings) |
 
 ---
 

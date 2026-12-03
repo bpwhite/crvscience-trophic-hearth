@@ -15,6 +15,7 @@
 
 use crate::audio::{export_ambient_soundscape_wav, BioacousticEngine};
 use crate::cascade_sweep::{export_cascade_sweep_files, CascadeSensitivityReport};
+use crate::ena::{export_ena_audit_files, run_ena_audit, EnaAuditReport};
 use crate::enrichment::{
     export_enrichment_sweep_files, run_enrichment_bifurcation_sweep, EnrichmentSweepReport,
 };
@@ -46,6 +47,8 @@ pub enum TrophicPaletteAction {
     ExportStabilityAuditAllBiomes,
     InspectEnrichmentSweep,
     ExportEnrichmentSweepAllBiomes,
+    InspectEnaAudit,
+    ExportEnaAuditAllBiomes,
 }
 
 fn fuzzy_trophic_score(query: &str, candidate: &str) -> Option<i32> {
@@ -101,6 +104,8 @@ pub struct TrophicHearthApp {
     pub show_enrichment_modal: bool,
     pub enrichment_delta_temp_c: f32,
     pub last_enrichment_report: Option<EnrichmentSweepReport>,
+    pub show_ena_modal: bool,
+    pub last_ena_report: Option<EnaAuditReport>,
     last_frame: Instant,
 }
 
@@ -142,6 +147,8 @@ impl TrophicHearthApp {
             show_enrichment_modal: false,
             enrichment_delta_temp_c: 0.0,
             last_enrichment_report: None,
+            show_ena_modal: false,
+            last_ena_report: None,
             last_frame: Instant::now(),
         }
     }
@@ -180,6 +187,8 @@ impl TrophicHearthApp {
             show_enrichment_modal: false,
             enrichment_delta_temp_c: 0.0,
             last_enrichment_report: None,
+            show_ena_modal: false,
+            last_ena_report: None,
             last_frame: Instant::now(),
         }
     }
@@ -307,6 +316,43 @@ impl TrophicHearthApp {
         }
     }
 
+    pub fn open_ena_audit(&mut self) {
+        if self.last_ena_report.is_none() {
+            self.last_ena_report = Some(run_ena_audit(None));
+        }
+        self.show_ena_modal = true;
+    }
+
+    pub fn export_ena_audit(&mut self, active_only: bool) {
+        let dir = if self.export_dir_input.trim().is_empty() {
+            "exports"
+        } else {
+            self.export_dir_input.trim()
+        };
+        let filter = if active_only {
+            Some(self.world.biome)
+        } else {
+            None
+        };
+        match export_ena_audit_files(std::path::Path::new(dir), filter) {
+            Ok((jp, cp, rep)) => {
+                self.status_banner = format!(
+                    "ENA Audit ({} biome(s)): Intact A/C {:.3}, FCI {:.3}, Robustness {:.3} -> {} & {}",
+                    rep.biome_count,
+                    rep.mean_relative_ascendency_intact,
+                    rep.mean_finn_cycling_index_intact,
+                    rep.mean_robustness_intact,
+                    jp.display(),
+                    cp.display()
+                );
+                self.last_ena_report = Some(rep);
+            }
+            Err(err) => {
+                self.status_banner = format!("ENA audit export error: {err}");
+            }
+        }
+    }
+
     pub fn palette_commands() -> Vec<(&'static str, &'static str, TrophicPaletteAction)> {
         let mut cmds = Vec::new();
         for b in BiomeKind::ALL {
@@ -331,6 +377,8 @@ impl TrophicHearthApp {
         cmds.push(("Export: Stability & Reactivity Audit (All 9 Biomes -> JSON/CSV)", "Analysis", TrophicPaletteAction::ExportStabilityAuditAllBiomes));
         cmds.push(("Analyze: Paradox of Enrichment & Q10 Thermal Warming Sweep", "Analysis", TrophicPaletteAction::InspectEnrichmentSweep));
         cmds.push(("Export: Enrichment & Warming Bifurcation Sweep (All 9 Biomes -> JSON/CSV)", "Analysis", TrophicPaletteAction::ExportEnrichmentSweepAllBiomes));
+        cmds.push(("Analyze: Ulanowicz ENA (Ascendency/Overhead) & Finn Cycling Index (FCI)", "Analysis", TrophicPaletteAction::InspectEnaAudit));
+        cmds.push(("Export: Ulanowicz ENA & Finn Cycling Audit (All 9 Biomes -> JSON/CSV)", "Analysis", TrophicPaletteAction::ExportEnaAuditAllBiomes));
         cmds
     }
 
@@ -372,6 +420,8 @@ impl TrophicHearthApp {
             TrophicPaletteAction::ExportStabilityAuditAllBiomes => self.export_stability_audit(false),
             TrophicPaletteAction::InspectEnrichmentSweep => self.open_enrichment_sweep(),
             TrophicPaletteAction::ExportEnrichmentSweepAllBiomes => self.export_enrichment_sweep(false),
+            TrophicPaletteAction::InspectEnaAudit => self.open_ena_audit(),
+            TrophicPaletteAction::ExportEnaAuditAllBiomes => self.export_ena_audit(false),
         }
     }
 
@@ -424,6 +474,8 @@ impl TrophicHearthApp {
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             if self.show_command_palette {
                 self.show_command_palette = false;
+            } else if self.show_ena_modal {
+                self.show_ena_modal = false;
             } else if self.show_enrichment_modal {
                 self.show_enrichment_modal = false;
             } else if self.show_stability_modal {
@@ -1944,6 +1996,94 @@ impl TrophicHearthApp {
                 self.export_enrichment_sweep(false);
             } else if export_active {
                 self.export_enrichment_sweep(true);
+            }
+        }
+
+        if self.show_ena_modal {
+            let mut open = self.show_ena_modal;
+            let mut export_all = false;
+            let mut export_active = false;
+            egui::Window::new("Ulanowicz Ecological Network Analysis (ENA) & Finn Cycling Index")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(true)
+                .default_width(840.0)
+                .max_height(540.0)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .show(ctx, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.small_button("Export All 9 Biomes (JSON+CSV)").clicked() {
+                            export_all = true;
+                        }
+                        if ui.small_button("Export Active Biome (JSON+CSV)").clicked() {
+                            export_active = true;
+                        }
+                    });
+                    if let Some(ref rep) = self.last_ena_report {
+                        ui.label(
+                            RichText::new(format!(
+                                "Intact Mean A/C: {:.3} (Keystone: {:.3})  |  Mean FCI: {:.3}  |  Robustness: {:.3}  |  Window of Vitality: {}/{}",
+                                rep.mean_relative_ascendency_intact,
+                                rep.mean_relative_ascendency_keystone,
+                                rep.mean_finn_cycling_index_intact,
+                                rep.mean_robustness_intact,
+                                rep.window_of_vitality_count,
+                                rep.rows.len()
+                            ))
+                            .strong(),
+                        );
+                        ui.separator();
+                        egui::ScrollArea::vertical().max_height(400.0).show(ui, |ui| {
+                            egui::Grid::new("ena_audit_grid")
+                                .striped(true)
+                                .spacing([10.0, 4.0])
+                                .show(ui, |ui| {
+                                    ui.strong("Biome");
+                                    ui.strong("Regime");
+                                    ui.strong("TST");
+                                    ui.strong("AMI (bits)");
+                                    ui.strong("A/C");
+                                    ui.strong("Robust");
+                                    ui.strong("FCI");
+                                    ui.strong("D:G");
+                                    ui.strong("TP_L4");
+                                    ui.strong("TE %");
+                                    ui.end_row();
+                                    for r in &rep.rows {
+                                        let active = r.biome_title == self.world.biome.title();
+                                        if active {
+                                            ui.label(
+                                                RichText::new(&r.biome_short)
+                                                    .strong()
+                                                    .color(Color32::from_rgb(56, 189, 248)),
+                                            );
+                                        } else {
+                                            ui.label(&r.biome_short);
+                                        }
+                                        ui.small(&r.regime_label);
+                                        ui.monospace(format!("{:.1}", r.total_system_throughput));
+                                        ui.monospace(format!("{:.3}", r.average_mutual_information_bits));
+                                        ui.monospace(format!("{:.3}", r.relative_ascendency_ratio));
+                                        ui.monospace(format!("{:.3}", r.ulanowicz_robustness));
+                                        ui.monospace(format!("{:.3}", r.finn_cycling_index));
+                                        ui.monospace(format!("{:.2}", r.detrital_to_grazing_ratio));
+                                        ui.monospace(format!("{:.2}", r.apex_trophic_position));
+                                        ui.monospace(format!("{:.1}%", r.mean_lindeman_te_pct));
+                                        ui.end_row();
+                                    }
+                                });
+                        });
+                    } else {
+                        ui.weak("Computing Ecological Network Analysis...");
+                    }
+                });
+            if !open {
+                self.show_ena_modal = false;
+            }
+            if export_all {
+                self.export_ena_audit(false);
+            } else if export_active {
+                self.export_ena_audit(true);
             }
         }
     }
